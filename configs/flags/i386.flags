@@ -1,0 +1,4 @@
+# Flags adicionales para compilaciones i386 (co-arquitectura de 32 bits en CPUs amd64).
+# No existe un nivel psABI "x86-64-v3" para i386; activamos explícitamente el mismo
+# conjunto de instrucciones (AVX/AVX2/FMA/BMI1/BMI2/F16C/LZCNT/MOVBE + SSE4.2/POPCNT).
+-O3 -mavx -mavx2 -mfma -mbmi -mbmi2 -mf16c -mlzcnt -mmovbe -mpopcnt -msse4.2

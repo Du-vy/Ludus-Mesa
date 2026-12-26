@@ -1,0 +1,271 @@
+name: Build Mesa (Debian 13, x86-64-v3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mesa_version:
+        description: "Versión del paquete fuente Debian (p.ej. 26.1.6-1~bpo13+1; vacío = .state/mesa_version.txt)"
+        required: false
+        default: ""
+      architectures:
+        description: "Arquitecturas a compilar"
+        type: choice
+        options:
+          - both
+          - amd64
+          - i386
+        default: "both"
+        required: true
+      suffix:
+        description: "Sufijo de versión (se añade como +<suffix>)"
+        required: false
+        default: "ludusv3"
+      release_tag:
+        description: "Tag del Release a crear (vacío = auto)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      mesa_version: ${{ steps.meta.outputs.mesa_version }}
+      ludus_version: ${{ steps.meta.outputs.ludus_version }}
+      safe_version: ${{ steps.meta.outputs.safe_version }}
+      suffix: ${{ steps.meta.outputs.suffix }}
+      arches: ${{ steps.meta.outputs.arches }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Resolver versión, tag y matriz
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.mesa_version }}
+          INPUT_ARCHES: ${{ github.event.inputs.architectures }}
+          INPUT_SUFFIX: ${{ github.event.inputs.suffix }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${INPUT_VERSION:-$(tr -d '[:space:]' < .state/mesa_version.txt)}"
+          SUFFIX="${INPUT_SUFFIX:-ludusv3}"
+          ARCHITECTURES="${INPUT_ARCHES:-both}"
+
+          if ! [[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]]; then
+            echo "::error::Versión Debian inválida: $VERSION"
+            exit 1
+          fi
+          if ! [[ "$SUFFIX" =~ ^[A-Za-z0-9][A-Za-z0-9.+~-]*$ ]]; then
+            echo "::error::Sufijo inválido: $SUFFIX"
+            exit 1
+          fi
+
+          case "$ARCHITECTURES" in
+            both) ARCHES_JSON='["amd64","i386"]' ;;
+            amd64) ARCHES_JSON='["amd64"]' ;;
+            i386) ARCHES_JSON='["i386"]' ;;
+            *)
+              echo "::error::Arquitecturas inválidas: $ARCHITECTURES (usa both|amd64|i386)"
+              exit 1
+              ;;
+          esac
+
+          LUDUS_VERSION="${VERSION}+${SUFFIX}"
+          SAFE_VERSION="$(printf '%s' "$LUDUS_VERSION" | tr '~+:' '---' | sed 's/[^A-Za-z0-9._-]/./g')"
+          TAG="${INPUT_TAG:-mesa-ludus-${SAFE_VERSION}}"
+
+          if ! git check-ref-format "refs/tags/$TAG"; then
+            echo "::error::Tag inválido: $TAG"
+            exit 1
+          fi
+
+          DSC_URL="https://deb.debian.org/debian/pool/main/m/mesa/mesa_${VERSION}.dsc"
+          if ! curl -fsSIL --retry 3 --retry-delay 2 "$DSC_URL" >/dev/null; then
+            echo "::error::No existe el paquete fuente Debian: $DSC_URL"
+            exit 1
+          fi
+
+          {
+            echo "mesa_version=$VERSION"
+            echo "suffix=$SUFFIX"
+            echo "ludus_version=$LUDUS_VERSION"
+            echo "safe_version=$SAFE_VERSION"
+            echo "arches=$ARCHES_JSON"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Versión Debian:  $VERSION"
+          echo "Versión Ludus:   $LUDUS_VERSION"
+          echo "Tag release:     $TAG"
+          echo "Arquitecturas:   $ARCHITECTURES"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.prepare.outputs.arches) }}
+
+    steps:
+      - name: Liberar espacio en disco (~30GB)
+        run: |
+          echo "::group::Disk space BEFORE cleanup"
+          df -h /
+          echo "::endgroup::"
+
+          sudo rm -rf /usr/share/dotnet || true
+          sudo rm -rf /usr/local/lib/android || true
+          sudo rm -rf /opt/ghc || true
+          sudo rm -rf /opt/hostedtoolcache/CodeQL || true
+          sudo rm -rf /opt/hostedtoolcache/go || true
+          sudo rm -rf /opt/hostedtoolcache/node || true
+          sudo rm -rf /usr/local/share/boost || true
+          sudo rm -rf /usr/share/swift || true
+          sudo rm -rf /usr/local/julia* || true
+          sudo rm -rf /usr/share/miniconda || true
+          sudo rm -rf /usr/local/share/powershell || true
+          sudo rm -rf /usr/local/share/chromium || true
+          sudo rm -rf /usr/local/lib/heroku || true
+          sudo rm -rf /opt/hostedtoolcache/Python || true
+          sudo rm -rf /opt/hostedtoolcache/Ruby || true
+          docker system prune -af --volumes || true
+          sudo apt-get clean || true
+
+          echo "::group::Disk space AFTER cleanup"
+          df -h /
+          echo "::endgroup::"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Verificar Docker
+        run: |
+          docker info >/dev/null
+          docker --version
+
+      - name: Preparar directorios
+        run: mkdir -p "dist/${{ matrix.arch }}" dist/logs
+
+      - name: Construir Mesa (${{ matrix.arch }})
+        shell: bash
+        env:
+          MESA_VERSION: ${{ needs.prepare.outputs.mesa_version }}
+          LUDUS_SUFFIX: ${{ needs.prepare.outputs.suffix }}
+          MESA_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          set -o pipefail
+          docker run --rm \
+            --platform "linux/${MESA_ARCH}" \
+            -v "$PWD:/repo:ro" \
+            -v "$PWD/dist/${MESA_ARCH}:/out" \
+            -e "MESA_VERSION=${MESA_VERSION}" \
+            -e "MESA_ARCH=${MESA_ARCH}" \
+            -e "LUDUS_SUFFIX=${LUDUS_SUFFIX}" \
+            -e "JOBS=$(nproc)" \
+            -e "HOST_UID=$(id -u)" \
+            -e "HOST_GID=$(id -g)" \
+            debian:13 \
+            bash /repo/scripts/build-in-container.sh \
+            2>&1 | tee "dist/logs/build-${MESA_ARCH}.log"
+
+      - name: Subir logs de build si falla
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: dist/logs/build-${{ matrix.arch }}.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Subir .deb
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mesa-${{ matrix.arch }}-${{ needs.prepare.outputs.safe_version }}
+          path: dist/${{ matrix.arch }}/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Descargar artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: mesa-*-${{ needs.prepare.outputs.safe_version }}
+          path: dist
+          merge-multiple: true
+
+      - name: Generar SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          cd dist
+          shopt -s nullglob
+          debs=(*.deb)
+          if [ "${#debs[@]}" -eq 0 ]; then
+            echo "::error::No se descargó ningún .deb"
+            exit 1
+          fi
+          sha256sum "${debs[@]}" | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Crear/actualizar Release único (agrega assets)
+        id: release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: Mesa-Ludus ${{ needs.prepare.outputs.ludus_version }}
+          body: |
+            Mesa compilado para Debian 13 (trixie) con optimizaciones x86-64-v3.
+
+            - Versión base Debian: `${{ needs.prepare.outputs.mesa_version }}`
+            - Versión de paquetes: `${{ needs.prepare.outputs.ludus_version }}`
+            - Arquitecturas: amd64 + i386 (según ejecución)
+            - Requisito de CPU: x86-64-v3 (Haswell / Excavator o superior)
+
+            Incluye `SHA256SUMS`. Ver el README del repositorio para instalación,
+            hold/rollback y notas de empaquetado. No instalar en el host de build.
+          files: |
+            dist/*.deb
+            dist/SHA256SUMS
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Reintento de publicación con gh (si falló el paso anterior)
+        if: steps.release.outcome == 'failure'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.prepare.outputs.tag }}"
+          TITLE="Mesa-Ludus ${{ needs.prepare.outputs.ludus_version }}"
+          NOTES="Mesa para Debian 13 (x86-64-v3). Versión base Debian: ${{ needs.prepare.outputs.mesa_version }}. Paquetes: ${{ needs.prepare.outputs.ludus_version }}."
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release '$TAG' no existe; creándolo…"
+            gh release create "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            echo "Release '$TAG' existe; actualizando…"
+          fi
+
+          echo "Subiendo assets (.deb + SHA256SUMS)…"
+          gh release upload "$TAG" dist/*.deb dist/SHA256SUMS --clobber

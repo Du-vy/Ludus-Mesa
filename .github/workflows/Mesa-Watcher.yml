@@ -1,0 +1,100 @@
+name: Watch Debian trixie-backports Mesa & Dispatch builds
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"   # cada 6h
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (guardar estado)
+        uses: actions/checkout@v5
+
+      - name: Herramientas
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl xz-utils jq
+
+      - name: Detectar última versión de Mesa en trixie-backports
+        id: mesa
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(./scripts/latest-backports-version.sh)"
+          if [ -z "$VER" ]; then
+            echo "::error::No se pudo detectar versión de mesa en trixie-backports"
+            exit 1
+          fi
+          echo "latest=$VER" >> "$GITHUB_OUTPUT"
+          echo "Última versión en trixie-backports: $VER"
+
+      - name: Comparar con estado previo
+        id: state
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREV="$(cat .state/mesa_version.txt 2>/dev/null | tr -d '[:space:]' || true)"
+          CUR="${{ steps.mesa.outputs.latest }}"
+          echo "prev=$PREV" >> "$GITHUB_OUTPUT"
+
+          if [ "$PREV" = "$CUR" ]; then
+            echo "dispatch=false" >> "$GITHUB_OUTPUT"
+            echo "Sin cambios. Nada que disparar."
+          else
+            echo "dispatch=true" >> "$GITHUB_OUTPUT"
+            echo "Nueva versión detectada: $CUR (anterior: ${PREV:-ninguna})"
+          fi
+
+      - name: Guardar estado (commit)
+        if: steps.state.outputs.dispatch == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          printf '%s\n' "${{ steps.mesa.outputs.latest }}" > .state/mesa_version.txt
+          git add .state/mesa_version.txt
+          git commit -m "state: ${{ steps.mesa.outputs.latest }}" || true
+          git push
+
+      - name: Dispatch build
+        if: steps.state.outputs.dispatch == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MESA_VERSION: ${{ steps.mesa.outputs.latest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PAYLOAD="$(jq -n \
+            --arg ref "main" \
+            --arg ver "$MESA_VERSION" \
+            '{
+              ref: $ref,
+              inputs: {
+                mesa_version: $ver,
+                architectures: "both",
+                suffix: "ludusv3"
+              }
+            }'
+          )"
+
+          echo "Despachando build de Mesa $MESA_VERSION (amd64+i386)"
+          CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${REPO}/actions/workflows/build-mesa.yml/dispatches" \
+            --data "$PAYLOAD")"
+
+          if [ "$CODE" != "204" ]; then
+            echo "::error::Dispatch falló para Mesa $MESA_VERSION (HTTP $CODE)"
+            exit 1
+          fi

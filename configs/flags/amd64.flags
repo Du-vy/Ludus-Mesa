@@ -1,0 +1,4 @@
+# Flags adicionales para compilaciones amd64 (x86-64-v3 / psABI level 3).
+# Se añaden a CFLAGS y CXXFLAGS que ya genera dpkg-buildflags (incluye hardening y -O2).
+# -O3 va al final para prevalecer sobre -O2.
+-O3 -march=x86-64-v3 -mtune=generic

@@ -1,0 +1,9 @@
+# Build outputs
+/dist/
+/.build/
+*.deb
+*.buildinfo
+*.changes
+*.dsc
+*.tar.xz
+*.log
