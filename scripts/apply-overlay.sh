@@ -44,7 +44,15 @@ case "$OLD_VERSION" in
 esac
 
 NEW_VERSION="${OLD_VERSION}+${SUFFIX}"
-BUILD_DATE="$(LC_ALL=C date -R)"
+if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+  if ! [[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: SOURCE_DATE_EPOCH inválido: $SOURCE_DATE_EPOCH" >&2
+    exit 1
+  fi
+  BUILD_DATE="$(LC_ALL=C date -R -d "@${SOURCE_DATE_EPOCH}")"
+else
+  BUILD_DATE="$(LC_ALL=C date -R)"
+fi
 
 TMP_CHANGELOG="$(mktemp)"
 trap 'rm -f "$TMP_CHANGELOG"' EXIT

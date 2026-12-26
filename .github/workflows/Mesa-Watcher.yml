@@ -1,4 +1,4 @@
-name: Watch Debian trixie-backports Mesa & Dispatch builds
+name: Watch Debian unstable Mesa & Dispatch builds
 
 on:
   schedule:
@@ -21,18 +21,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends curl xz-utils jq
 
-      - name: Detectar última versión de Mesa en trixie-backports
+      - name: Detectar última versión de Mesa en Debian unstable (sid)
         id: mesa
         shell: bash
         run: |
           set -euo pipefail
-          VER="$(./scripts/latest-backports-version.sh)"
+          VER="$(./scripts/latest-debian-version.sh)"
           if [ -z "$VER" ]; then
-            echo "::error::No se pudo detectar versión de mesa en trixie-backports"
+            echo "::error::No se pudo detectar versión de mesa en Debian unstable"
             exit 1
           fi
           echo "latest=$VER" >> "$GITHUB_OUTPUT"
-          echo "Última versión en trixie-backports: $VER"
+          echo "Última versión en Debian unstable (sid): $VER"
 
       - name: Comparar con estado previo
         id: state
@@ -88,6 +88,8 @@ jobs:
           )"
 
           echo "Despachando build de Mesa $MESA_VERSION (amd64+i386)"
+          # Mesa 26.3.x+ se construye con las dependencias backporteadas
+          # automáticamente en el contenedor trixie.
           CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer $GH_TOKEN" \

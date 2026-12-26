@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Obtiene la última versión del paquete fuente mesa en trixie-backports.
+# Obtiene la última versión del paquete fuente mesa en una suite de Debian.
+# Por defecto: sid (unstable), donde se publica la versión más reciente.
 # Salida: una línea con la versión Debian (la mayor según dpkg).
 set -euo pipefail
 
 MIRROR="${DEBIAN_MIRROR:-https://deb.debian.org/debian}"
-SUITE="${BACKPORTS_SUITE:-trixie-backports}"
+SUITE="${DEBIAN_SUITE:-sid}"
 SOURCES_FILE="$(mktemp)"
 VERSIONS_FILE="$(mktemp)"
 trap 'rm -f "$SOURCES_FILE" "$VERSIONS_FILE"' EXIT

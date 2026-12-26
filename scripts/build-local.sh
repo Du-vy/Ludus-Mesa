@@ -2,7 +2,7 @@
 # Construye Mesa localmente usando Docker, sin instalar nada en el host.
 #
 # Uso:
-#   ./scripts/build-local.sh [--version 26.1.6-1~bpo13+1] [--arch both|amd64|i386]
+#   ./scripts/build-local.sh [--version 26.3.3-1] [--arch both|amd64|i386]
 #                            [--suffix ludusv3] [--output dist] [--jobs N]
 set -euo pipefail
 
@@ -87,6 +87,7 @@ done
 if [ -z "$VERSION" ]; then
   VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/.state/mesa_version.txt")"
 fi
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(date +%s)}"
 
 if ! [[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]]; then
   echo "ERROR: versión Debian inválida: $VERSION" >&2
@@ -124,6 +125,7 @@ echo "Versión base: $VERSION"
 echo "Sufijo:       +$SUFFIX"
 echo "Arquitecturas: ${ARCH_LIST[*]}"
 echo "Salida:       $ABS_OUTPUT"
+echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
 
 for arch in "${ARCH_LIST[@]}"; do
   mkdir -p "$ABS_OUTPUT/$arch"
@@ -138,6 +140,7 @@ for arch in "${ARCH_LIST[@]}"; do
     -e "MESA_ARCH=$arch" \
     -e "LUDUS_SUFFIX=$SUFFIX" \
     -e "JOBS=$JOBS" \
+    -e "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
     -e "HOST_UID=$(id -u)" \
     -e "HOST_GID=$(id -g)" \
     debian:13 \
